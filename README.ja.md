@@ -1,15 +1,14 @@
 # Xpotato Development Governance（XDG）
 
-[English](README.md) | [日本語](README.ja.md)
+![XDG：テストの記録とレビュー対象の変更を結び付ける](docs/hero.svg)
 
-**AIが修正したコードをレビューするとき、XDGで「どの変更に、どのテストが通ったか」を確認できます。**
-Python製のCLIで `xdg verify` を実行すると、いつものテストのコマンドやログと一緒に、検証したソースのハッシュが残ります。
-対象はGitの追跡ファイルと、無視されていない未追跡ファイルです。未コミットの編集も含みます。
-チャットを閉じた後でも、同じ作業ディレクトリで記録を確認できます。
+[![GitHub Actions: Bootstrap checks on main](https://github.com/xpotato-dev/xpotato-dev-governance/actions/workflows/bootstrap.yml/badge.svg?branch=main&event=push)](https://github.com/xpotato-dev/xpotato-dev-governance/actions/workflows/bootstrap.yml?query=branch%3Amain) [![Release: v0.4.7](https://img.shields.io/badge/release-v0.4.7-6d28d9)](https://github.com/xpotato-dev/xpotato-dev-governance/releases/tag/v0.4.7) [![Python requirement: 3.10 or newer](https://img.shields.io/badge/Python-3.10%2B-0369a1)](pyproject.toml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-475569)](LICENSE)
 
-追加の作業管理機能を使うと、レビュー済みのファイルが変わった場合、テストが再び通っても `xdg host sync` で以前のレビューが無効になります。
+`xdg verify` で既存のテストを実行し、コマンド・ログ・検証したソースのハッシュを残せます。コミット前の変更も対象です。
 
-[実際の修正で試す](docs/ja/development-demo.md) · [サンプルで始める](#最小の利用例) · [手元のテストを使う](#既存のテストを使う)
+**[最初の検証を実行する](#最小の利用例)** · [インストール](#インストール) · [実際の修正を再現する](docs/ja/development-demo.md) · [English](README.md)
+
+追加の作業管理機能では、レビュー済みのファイルが変わると、テストが再び通っても `xdg host sync` で以前のレビューを無効にできます。
 
 ## 主な機能
 

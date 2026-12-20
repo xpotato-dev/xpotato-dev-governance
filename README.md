@@ -1,16 +1,14 @@
 # Xpotato Development Governance (XDG)
 
-[English](README.md) | [日本語](README.ja.md)
+![XDG connects test evidence with the change under review](docs/hero.svg)
 
-**Reviewing an AI-assisted change? XDG shows which tests ran and which version of the code they checked.**
-Run your existing tests with the Python CLI `xdg verify`. It saves the command,
-logs and a fingerprint of tracked and non-ignored untracked files, including
-uncommitted edits. You can reopen the record in the same checkout after the chat ends.
+[![GitHub Actions: Bootstrap checks on main](https://github.com/xpotato-dev/xpotato-dev-governance/actions/workflows/bootstrap.yml/badge.svg?branch=main&event=push)](https://github.com/xpotato-dev/xpotato-dev-governance/actions/workflows/bootstrap.yml?query=branch%3Amain) [![Release: v0.4.7](https://img.shields.io/badge/release-v0.4.7-6d28d9)](https://github.com/xpotato-dev/xpotato-dev-governance/releases/tag/v0.4.7) [![Python requirement: 3.10 or newer](https://img.shields.io/badge/Python-3.10%2B-0369a1)](pyproject.toml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-475569)](LICENSE)
 
-With the optional local controller, `xdg host sync` invalidates a previous
-review when the reviewed files change, even if the tests still pass.
+Run your existing tests with `xdg verify` and keep the command, logs, and fingerprint of the source they checked, including uncommitted edits.
 
-[Replay a real fix](docs/development-demo.md) · [Try XDG on a sample project](#quick-start) · [Use your own tests](#use-existing-tests)
+**[Run your first check](#quick-start)** · [Installation](#installation) · [Replay a real fix](docs/development-demo.md) · [日本語](README.ja.md)
+
+The optional local controller can invalidate a prior review with `xdg host sync` when the reviewed files change, even if tests still pass.
 
 ## Features
 
