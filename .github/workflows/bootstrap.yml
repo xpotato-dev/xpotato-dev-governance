@@ -1,11 +1,19 @@
 name: Bootstrap checks
 on:
-  push:
   pull_request:
+    # Collect edits in Draft; submit a new candidate by marking it ready again.
+    branches: [main]
+    types: [ready_for_review]
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   bootstrap:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'integration/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -29,12 +37,21 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          extra=()
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            extra=(--base "$BASE" --head "$HEAD_SHA")
-          fi
-          uv run --locked --extra dev xdg verify --stage pr --revision "$GITHUB_SHA" "${extra[@]}" \
+          uv run --locked --extra dev xdg verify --stage pr --revision "$GITHUB_SHA" --base "$BASE" --head "$HEAD_SHA" \
             --check-report "$RUNNER_TEMP"/xdg-verification/run-*/result.json
+      - name: Reject stale event refs before handoff
+        shell: bash
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Read public refs together; the trusted publisher still checks again at merge.
+          live=$(git ls-remote --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+            refs/heads/main "refs/pull/$PR/head" "refs/pull/$PR/merge")
+          expected=$(printf '%s\t%s\n' "$BASE" refs/heads/main \
+            "$HEAD_SHA" "refs/pull/$PR/head" "$GITHUB_SHA" "refs/pull/$PR/merge")
+          diff -u <(LC_ALL=C sort <<< "$expected") <(LC_ALL=C sort <<< "$live")
       - name: Preserve check receipts and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,9 +60,9 @@ jobs:
           path: ${{ runner.temp }}/xdg-verification/
           retention-days: 7
           if-no-files-found: error
-      - name: Collect one usage record for PRs and main
+      - name: Collect one usage record per candidate attempt
         id: usage
-        if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        if: always()
         shell: bash
         run: |
           python_bin=.venv/bin/python

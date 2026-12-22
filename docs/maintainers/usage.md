@@ -69,15 +69,31 @@ python3 scripts/usage_metrics.py summarize docs/maintainers/usage-baseline.jsonl
 python3 scripts/usage_metrics.py summarize docs/maintainers/usage-baseline.jsonl --version 0.4.5
 ```
 
-[CI](../../.github/workflows/bootstrap.yml) attempts collection even after a
-verification failure. It writes one row per PR or main push attempt to the
-job summary and an `xdg-usage-*` artifact. Download and archive reviewed rows
+To submit a batch, keep local checks and independent reviews for the
+individual changes. Combine reviewed heads on an `integration/*` branch
+in this repository and open a draft PR against `main`. Mark it ready once
+to run [Bootstrap](../../.github/workflows/bootstrap.yml) on the test merge.
+An authorized client can do this with `gh pr ready NUMBER`. A workflow's
+`GITHUB_TOKEN` cannot trigger this event.
+Opening, pushing, merging and tagging do not start Bootstrap. The job
+checks the public main, PR head and test-merge refs against its event.
+A failed read stops handoff. The trusted publisher must check again at merge.
+If **either** parent changes, return to draft and mark ready again; do not
+rerun the old event. At [handoff](../verification.md), require a passing
+receipt for the exact merge, base and head. A branch name, skipped job or
+old receipt grants no approval. Keep separate release, formal and continuity
+checks.
+
+Each candidate attempt collects one row even after verification failure in the
+job summary and an `xdg-usage-*` artifact. Historical main pushes still count;
+skipped jobs have no row. If GitHub reports a skipped job as a successful run,
+inspect the job before classifying an absent row. Download and archive reviewed rows
 before the retention period of up to 90 days expires. Sign in with GitHub CLI
 and use Bash in a trusted checkout to combine available rows with the baseline.
 
 ```sh
 dest="$(mktemp -d)"
-gh api --paginate 'repos/Xpotato1024/xpotato-dev-governance/actions/workflows/bootstrap.yml/runs?per_page=100' --jq '.workflow_runs[] | select(.status=="completed" and (.event=="pull_request" or (.event=="push" and .head_branch=="main"))) | {run:.id,attempt:.run_attempt,event:.event}' > "$dest/runs.jsonl"
+gh api --paginate 'repos/Xpotato1024/xpotato-dev-governance/actions/workflows/bootstrap.yml/runs?per_page=100' --jq '.workflow_runs[] | select(.status=="completed" and .conclusion!="skipped" and (.event=="pull_request" or (.event=="push" and .head_branch=="main"))) | {run:.id,attempt:.run_attempt,event:.event}' > "$dest/runs.jsonl"
 gh run download -R Xpotato1024/xpotato-dev-governance -p 'xdg-usage-*' -D "$dest"
 mapfile -d '' files < <(find "$dest" -name xdg-usage.jsonl -print0)
 python3 scripts/usage_metrics.py summarize --inventory "$dest/runs.jsonl" docs/maintainers/usage-baseline.jsonl "${files[@]}"

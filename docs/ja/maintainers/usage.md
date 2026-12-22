@@ -60,13 +60,26 @@ python3 scripts/usage_metrics.py summarize docs/maintainers/usage-baseline.jsonl
 python3 scripts/usage_metrics.py summarize docs/maintainers/usage-baseline.jsonl --version 0.4.5
 ```
 
-[CI](../../../.github/workflows/bootstrap.yml)は検証が失敗しても集計を試みます。PRとmainへのpushごとに概要欄と `xdg-usage-*` 成果物に1行を保存します。
+個々の変更はローカルで検査し、独立レビューを受けます。
+レビューした変更をこのリポジトリの `integration/*` ブランチにまとめ、`main` 宛てのドラフトPRを開きます。
+レビュー可能に切り替えたときだけ、[Bootstrap](../../../.github/workflows/bootstrap.yml)がテストマージを検査します。
+権限のあるクライアントでは `gh pr ready PR番号` を使えます。ワークフローの `GITHUB_TOKEN` ではこのイベントを起動できません。
+PR作成、追加コミット、マージやタグのpushでは起動しません。
+検査中に公開中のmain、PRのhead、テストマージをイベントのSHAと照合します。
+取得できない場合も引き渡しを止めます。マージ時には信頼された発行側が再照合します。
+baseまたはheadが変わったら古い実行を再試行せず、ドラフトに戻して再度レビュー可能にします。
+[引き渡し](../verification.md)には検査リビジョン、base、headのすべてが一致する合格証跡が必要です。
+ブランチ名、スキップ、古い証跡は承認になりません。リリース用の検査、形式検証、継続性の確認は別に行います。
+
+検証が失敗しても集計を試みます。候補の検査ごとに概要欄と `xdg-usage-*` 成果物に1行を保存します。
+過去のmainへのpushも集計対象ですが、スキップしたジョブには記録がありません。
+スキップしても実行が成功と表示される場合は、集計漏れと判断する前にジョブを確認します。
 保存期間は最長90日です。長期比較用には期限前に取得し、レビュー済みの記録を保管してください。
 GitHub CLIにログインし、信頼できるチェックアウトでBashから以下を実行すると、ダウンロードできた記録を初回集計に加えられます。
 
 ```sh
 dest="$(mktemp -d)"
-gh api --paginate 'repos/Xpotato1024/xpotato-dev-governance/actions/workflows/bootstrap.yml/runs?per_page=100' --jq '.workflow_runs[] | select(.status=="completed" and (.event=="pull_request" or (.event=="push" and .head_branch=="main"))) | {run:.id,attempt:.run_attempt,event:.event}' > "$dest/runs.jsonl"
+gh api --paginate 'repos/Xpotato1024/xpotato-dev-governance/actions/workflows/bootstrap.yml/runs?per_page=100' --jq '.workflow_runs[] | select(.status=="completed" and .conclusion!="skipped" and (.event=="pull_request" or (.event=="push" and .head_branch=="main"))) | {run:.id,attempt:.run_attempt,event:.event}' > "$dest/runs.jsonl"
 gh run download -R Xpotato1024/xpotato-dev-governance -p 'xdg-usage-*' -D "$dest"
 mapfile -d '' files < <(find "$dest" -name xdg-usage.jsonl -print0)
 python3 scripts/usage_metrics.py summarize --inventory "$dest/runs.jsonl" docs/maintainers/usage-baseline.jsonl "${files[@]}"
