@@ -5,6 +5,7 @@ integration tests authenticate real policy principals and receipt signatures;
 no successful fixture worker exit is treated as product acceptance.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 import json
 import os
@@ -13,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -84,6 +86,81 @@ class ProductionStoreTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "production.sqlite"
         self.store = ProductionStore(self.path)
         self.addCleanup(lambda: self.store.close() if self.store else None)
+
+    def test_reopening_initialized_ledger_preserves_database_version(self):
+        # An independent observer sees a commit on a real edit, not on opening a second writer.
+        def version():
+            return self.store.db.execute("PRAGMA data_version").fetchone()[0]
+        before = version()
+        with ProductionStore(self.path) as second:
+            self.assertEqual(second.store_id, self.store.store_id)
+            self.assertEqual(second.db.execute("PRAGMA synchronous").fetchone()[0], 2)
+            self.assertEqual(version(), before)
+            second.import_problem(problem())
+            self.assertNotEqual(version(), before)
+
+    def test_reopening_foreign_or_newer_ledger_does_not_change_its_header(self):
+        app = self.store.db.execute("PRAGMA application_id").fetchone()[0]
+        for name, app_id, version in [("foreign", 7, 1), ("future", app, 9), ("unclaimed", 0, 0)]:
+            with self.subTest(name=name):
+                path = Path(self.temp.name) / (name + ".sqlite")
+                db = sqlite3.connect(path)
+                try:
+                    db.execute("CREATE TABLE unrelated (x)")
+                    db.execute(f"PRAGMA application_id={app_id}")
+                    db.execute(f"PRAGMA user_version={version}")
+                    db.commit()
+                finally:
+                    db.close()
+                prior = path.read_bytes()
+                with self.assertRaises(ValueError):
+                    ProductionStore(path)
+                self.assertEqual(path.read_bytes(), prior)
+
+    def test_empty_application_id_does_not_make_a_foreign_view_database_claimable(self):
+        for name, ddl in [("view", "CREATE VIEW only_view AS SELECT 1"),
+                          ("prefix", "CREATE TABLE sqliteExample (value)"),
+                          ("version", "PRAGMA user_version=1")]:
+            with self.subTest(name=name):
+                path = Path(self.temp.name) / (name + ".db")
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute(ddl)
+                before = path.read_bytes()
+                with self.assertRaises(ValueError):
+                    ProductionStore(path)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_first_writers_observe_one_complete_ledger(self):
+        path = Path(self.temp.name) / "concurrent.sqlite"
+        barrier = threading.Barrier(6, timeout=10)
+        def open_one(_):
+            barrier.wait()
+            with ProductionStore(path) as store:
+                mode = store.db.execute("PRAGMA journal_mode").fetchone()[0]
+                self.assertEqual(mode, "wal")
+                self.assertEqual(store.db.execute("PRAGMA synchronous").fetchone()[0], 2)
+                self.assertEqual(store.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+                return store.store_id
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            identities = list(pool.map(open_one, range(6)))
+        self.assertEqual(len(set(identities)), 1)
+        with ProductionStore(path, read_only=True) as store:
+            self.assertEqual(store.store_id, identities[0])
+            self.assertEqual(store.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_schema_initialization_rolls_back_as_a_unit(self):
+        path = Path(self.temp.name) / "interrupted.sqlite"
+        app = self.store.db.execute("PRAGMA application_id").fetchone()[0]
+        # A malformed, explicitly marked older fixture will fail at metadata validation.
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(f"PRAGMA application_id={app}")
+            db.execute("CREATE TABLE metadata (bad_column TEXT)")
+        with self.assertRaises(sqlite3.DatabaseError):
+            ProductionStore(path)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+            objects = list(db.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+            self.assertEqual(objects, [("metadata",)])
 
     def test_external_monitor_uses_only_an_existing_ledger(self):
         self.install()
@@ -1066,22 +1143,22 @@ class ProductionStoreTests(unittest.TestCase):
 
     def test_foreign_database_and_future_schema_are_not_modified(self):
         other = Path(self.temp.name) / "unrelated.sqlite"
-        with sqlite3.connect(other) as db:
+        with closing(sqlite3.connect(other)) as db, db:
             db.execute("CREATE TABLE retain (value TEXT)")
             db.execute("INSERT INTO retain VALUES ('preserve')")
             before = list(db.iterdump())
         with self.assertRaisesRegex(ValueError, "not a production"):
             ProductionStore(other)
-        with sqlite3.connect(other) as db:
+        with closing(sqlite3.connect(other)) as db, db:
             self.assertEqual(list(db.iterdump()), before)
         self.store.close()
         self.store = None
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("PRAGMA user_version=2")
             before = list(db.iterdump())
         with self.assertRaisesRegex(ValueError, "unsupported production"):
             ProductionStore(self.path)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(list(db.iterdump()), before)
 
 

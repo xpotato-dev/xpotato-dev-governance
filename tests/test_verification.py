@@ -30,7 +30,7 @@ def check(identifier, script, timeout_s=2):
             "layer": "unit", "covers": ["CON-fixture"]}
 
 
-@unittest.skipUnless(os.name == "posix", "POSIX process-group executor")
+@unittest.skipUnless(os.name in ("nt", "posix"), "supported local executor")
 class VerificationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
