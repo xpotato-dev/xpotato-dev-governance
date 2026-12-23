@@ -52,10 +52,29 @@ def source_snapshot(root):
     revision = _git(root, "rev-parse", "HEAD").decode("ascii").strip()
     paths = sorted(set(_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")) - {b""})
     digest = hashlib.sha256()
+    checked_parents = set()
     for raw_path in paths:
         path = root / os.fsdecode(raw_path)
+        if os.name == "nt":
+            # Refuse entries whose semantics this first native adapter cannot
+            # bind to a Git tree; never follow a junction to hash its target.
+            for ancestor in reversed(path.relative_to(root).parents):
+                parent = root / ancestor
+                if parent in checked_parents:
+                    continue
+                try:
+                    parent_info = parent.lstat()
+                except FileNotFoundError:
+                    continue
+                else:
+                    require(not parent_info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                            "Windows reparse-point source directories are not supported")
+                checked_parents.add(parent)
         try:
             info = path.lstat()
+            if os.name == "nt":
+                require(not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                        "Windows reparse-point source files are not supported")
         except FileNotFoundError:
             entry = ["missing", raw_path.hex()]
         else:
@@ -167,9 +186,14 @@ def run_verification(registry, stage, output_dir):
 
     Raises ValueError for invalid preflight; check failures are returned as
     status=failed. output_dir is a base; every call creates a new run directory.
-    POSIX process groups are required so timeout cleanup includes descendants.
+    Each supported backend must enforce a bounded process tree.
     """
-    require(os.name == "posix", "local verification currently requires POSIX (use Linux, macOS or WSL)")
+    require(os.name in ("nt", "posix"), "unsupported local verification platform")
+    execute = _execute
+    if os.name == "nt":
+        from functools import partial
+        from .winexec import execute as execute_win
+        execute = partial(execute_win, log_limit=LOG_LIMIT_BYTES)
     plan = registry.plan(stage)
     require(isinstance(plan["checks"], list) and plan["checks"], "verification stage has no checks")
     require(isinstance(plan["budget_s"], (int, float)) and not isinstance(plan["budget_s"], bool)
@@ -206,7 +230,7 @@ def run_verification(registry, stage, output_dir):
                 # -I and -E ignore the environment on direct Python checks.
                 argv = [argv[0], "-X", f"pycache_prefix={cache}", *argv[1:]]
             receipt["argv"] = argv
-            result = _execute(argv, root, stdout_path, stderr_path, timeout, env=env)
+            result = execute(argv, root, stdout_path, stderr_path, timeout, env=env)
         logs = {name: {"path": path.name, "sha256": _sha256(path),
                        "captured_bytes": result["captured_bytes"][name],
                        "observed_bytes": result["observed_bytes"][name]}

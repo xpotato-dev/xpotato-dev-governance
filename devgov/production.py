@@ -90,6 +90,11 @@ class ProductionStore:
             if read_only:
                 # One consistent snapshot across all queries in a monitoring command.
                 self.db.execute("BEGIN")
+            else:
+                self.db.execute("PRAGMA foreign_keys=ON")
+                self.db.execute("PRAGMA synchronous=FULL")
+                # Serialise identification and initialization, before changing a file's journal mode.
+                self.db.execute("BEGIN IMMEDIATE")
             application = self.db.execute("PRAGMA application_id").fetchone()[0]
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
             if read_only:
@@ -99,14 +104,13 @@ class ProductionStore:
                 _need(row is not None and isinstance(row[0], str) and row[0].strip(), "missing production store identity")
                 self.store_id = row[0]
                 return
-            tables = self.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()
-            _need(application == _APPLICATION_ID or application == 0 and not tables,
+            any_user_object = self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE lower(name) NOT GLOB 'sqlite_*' LIMIT 1"
+            ).fetchone()
+            _need(application == _APPLICATION_ID or (application == 0 and version == 0 and any_user_object is None),
                   "database is not a production ledger")
             _need(version in (0, 1), "unsupported production database version")
-            self.db.execute("PRAGMA foreign_keys=ON")
-            self.db.execute("PRAGMA journal_mode=WAL")
-            self.db.execute("PRAGMA synchronous=FULL")
-            self.db.executescript("""
+            schema = """
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS programs (
                     id TEXT PRIMARY KEY, version INTEGER NOT NULL, problem TEXT NOT NULL,
@@ -171,11 +175,39 @@ class ProductionStore:
                     order_id TEXT NOT NULL, created_at INTEGER NOT NULL,
                     commitment TEXT NOT NULL, authorization TEXT NOT NULL, digest TEXT NOT NULL
                 );
-            """)
+            """
+            # executescript implicitly commits first. Execute each static DDL statement
+            # on the transaction that checked identity; failures roll everything back.
+            statement = ""
+            for line in schema.splitlines(keepends=True):
+                statement += line
+                if sqlite3.complete_statement(statement):
+                    self.db.execute(statement)
+                    statement = ""
+            _need(not statement.strip(), "incomplete production schema")
             self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('store_id',?)", (uuid.uuid4().hex,))
-            self.db.execute("PRAGMA application_id=" + str(_APPLICATION_ID))
-            self.db.execute("PRAGMA user_version=1")
+            # Rewriting existing header values commits to the WAL even when nothing changed.
+            if application != _APPLICATION_ID:
+                self.db.execute("PRAGMA application_id=" + str(_APPLICATION_ID))
+            if version != 1:
+                self.db.execute("PRAGMA user_version=1")
             self.store_id = self.db.execute("SELECT value FROM metadata WHERE key='store_id'").fetchone()[0]
+            self.db.execute("COMMIT")
+            # SQLite only allows switching to WAL outside a transaction. Another
+            # successful opener may hold the transition lock. Retry only lock errors.
+            until = time.monotonic() + 15
+            while True:
+                try:
+                    mode = self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+                    _need(mode == "wal", "production ledger requires WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    code = getattr(exc, "sqlite_errorcode", None)
+                    busy = (code & 255) in (5, 6) if isinstance(code, int) else str(exc) in (
+                        "database is locked", "database table is locked")
+                    if not busy or time.monotonic() >= until:
+                        raise
+                    time.sleep(0.01)
         except BaseException:
             self.db.close()
             raise

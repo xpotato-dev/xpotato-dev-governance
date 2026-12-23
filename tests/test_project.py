@@ -15,6 +15,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProjectTests(unittest.TestCase):
+    def test_new_ignore_is_lf_and_existing_bytes_are_preserved(self):
+        for original in (b"", b"old\r\n# comment\nlast", b"old\n.evidence/\n"):
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                ignore = root / ".gitignore"
+                if original:
+                    ignore.write_bytes(original)
+                initialize_project(root, "example", "Add numbers", "2+3=5", ["{python}", "-V"])
+                value = ignore.read_bytes()
+                self.assertTrue(value.startswith(original))
+                self.assertEqual(value.splitlines().count(b".evidence/"), 1)
+                if not original:
+                    self.assertEqual(value, b".evidence/\n__pycache__/\n*.py[cod]\n")
+
     def test_initialization_preserves_explicit_scope_without_inheriting_delegation(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
