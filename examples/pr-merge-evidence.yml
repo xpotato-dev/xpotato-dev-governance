@@ -24,12 +24,19 @@ steps:
           raise SystemExit("expected the event merge with base and head as ordered parents")
       for parent in parents:
           git("cat-file", "-e", parent + "^{commit}")
-      record = dict(repository=env["GITHUB_REPOSITORY"], pull_number=event["number"],
+      record = dict(schema="xdg.github-ci-capture.v1", repository=env["GITHUB_REPOSITORY"],
+                    repository_id=int(env["GITHUB_REPOSITORY_ID"]),
+                    repository_owner_id=int(env["GITHUB_REPOSITORY_OWNER_ID"]),
+                    pull_number=event["number"], pull_id=pr["id"],
+                    workflow_ref=env["GITHUB_WORKFLOW_REF"], workflow_sha=env["GITHUB_WORKFLOW_SHA"],
+                    job=env["GITHUB_JOB"], runner_os=env["RUNNER_OS"],
+                    runner_environment=env["RUNNER_ENVIRONMENT"],
                     tested_sha=tested, parents=parents, base_sha=base, head_sha=head,
                     run_id=int(env["GITHUB_RUN_ID"]), run_attempt=int(env["GITHUB_RUN_ATTEMPT"]))
       with (Path(env["RUNNER_TEMP"]) / "pr-merge.json").open("x") as output:
           json.dump(record, output)
-  - uses: actions/upload-artifact@v4
+  - name: Upload test merge evidence
+    uses: actions/upload-artifact@v4
     if: github.event_name == 'pull_request'
     with:
       name: pr-merge-${{ github.run_id }}-${{ github.run_attempt }}
