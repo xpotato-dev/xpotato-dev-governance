@@ -1,13 +1,13 @@
-# Steps for a pull_request job on Linux with contents: read.
+# Steps for a single-job, GitHub-hosted pull_request workflow on Linux with contents: read.
 # Adjust the existing checkout. Capture before running candidate code.
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
     with:
       fetch-depth: 2
       persist-credentials: false
   - name: Record the checked-out test merge
     if: github.event_name == 'pull_request'
-    shell: python
+    shell: /usr/bin/python3 -I {0}
     run: |
       import json, os, subprocess
       from pathlib import Path
@@ -24,15 +24,25 @@ steps:
           raise SystemExit("expected the event merge with base and head as ordered parents")
       for parent in parents:
           git("cat-file", "-e", parent + "^{commit}")
-      record = dict(repository=env["GITHUB_REPOSITORY"], pull_number=event["number"],
+      record = dict(schema="xdg.github-ci-capture.v1", repository=env["GITHUB_REPOSITORY"],
+                    repository_id=int(env["GITHUB_REPOSITORY_ID"]),
+                    repository_owner_id=int(env["GITHUB_REPOSITORY_OWNER_ID"]),
+                    pull_number=event["number"], pull_id=pr["id"],
+                    workflow_ref=env["GITHUB_WORKFLOW_REF"], workflow_sha=env["GITHUB_WORKFLOW_SHA"],
+                    job=env["GITHUB_JOB"], runner_os=env["RUNNER_OS"],
+                    runner_environment=env["RUNNER_ENVIRONMENT"],
                     tested_sha=tested, parents=parents, base_sha=base, head_sha=head,
                     run_id=int(env["GITHUB_RUN_ID"]), run_attempt=int(env["GITHUB_RUN_ATTEMPT"]))
       with (Path(env["RUNNER_TEMP"]) / "pr-merge.json").open("x") as output:
           json.dump(record, output)
-  - uses: actions/upload-artifact@v4
+  - name: Upload test merge evidence
+    uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
     if: github.event_name == 'pull_request'
     with:
       name: pr-merge-${{ github.run_id }}-${{ github.run_attempt }}
       path: ${{ runner.temp }}/pr-merge.json
       if-no-files-found: error
+      archive: true
+      overwrite: false
+      retention-days: 3
   # Continue with the existing checks on this same checkout.
