@@ -271,12 +271,42 @@ class GitHubCIObserverTests(unittest.TestCase):
         r[self.jobs]["total_count"] = 2
         next_page = self.jobs.replace("&page=1", "&page=2")
         r[next_page] = {"total_count": 2, "jobs": [row]}
-        result, calls = self.observe(r)
-        self.assertEqual(result.publication["ci"]["run_attempt"], 2)
-        self.assertEqual(calls.count(next_page), 2)
+        reader = FakeGet(r)
+        with self.assertRaisesRegex(ObservationHeld, "exactly one actual job"):
+            GitHubCIObserver(self.repo, reader).observe(self.scope, now=self.now)
+        self.assertEqual(reader.calls.count(next_page), 1)
+        self.assertNotIn(self.zip_path, reader.calls)
         row["id"] = 106
         with self.assertRaisesRegex(ObservationHeld, "duplicate"):
             self.observe(r)
+
+    def test_other_job_on_same_page_cannot_supply_capture(self):
+        for conclusion in ("success", "skipped", "failure"):
+            with self.subTest(conclusion=conclusion):
+                r = deepcopy(self.responses)
+                row = deepcopy(r[self.jobs]["jobs"][0])
+                row.update(id=209, name="unselected-producer", conclusion=conclusion)
+                r[self.jobs]["jobs"].append(row)
+                r[self.jobs]["total_count"] = 2
+                reader = FakeGet(r)
+                with self.assertRaisesRegex(ObservationHeld, "exactly one actual job"):
+                    GitHubCIObserver(self.repo, reader).observe(self.scope, now=self.now)
+                self.assertNotIn(self.zip_path, reader.calls)
+
+    def test_job_appearing_on_second_live_read_is_held(self):
+        class ChangedJobsGet(FakeGet):
+            def get(inner, endpoint, limit):
+                if endpoint == self.jobs and inner.calls.count(endpoint) == 1:
+                    r = inner.responses[endpoint]
+                    row = deepcopy(r["jobs"][0])
+                    row.update(id=209, name="unselected-late-job")
+                    r["jobs"].append(row)
+                    r["total_count"] = 2
+                return super().get(endpoint, limit)
+        reader = ChangedJobsGet(self.responses)
+        with self.assertRaisesRegex(ObservationHeld, "exactly one actual job"):
+            GitHubCIObserver(self.repo, reader).observe(self.scope, now=self.now)
+        self.assertEqual(reader.calls.count(self.jobs), 2)
 
     def test_duplicate_capture_json_field_rejected_with_matching_archive_digest(self):
         output = io.BytesIO()

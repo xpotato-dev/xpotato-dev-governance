@@ -106,9 +106,11 @@ def _when(value):
 class GitHubCIScope:
     """Host-selected exact scope; never construct from candidate receipt input.
 
-    Initial adapter intentionally supports one same-repository PR workflow/job
-    executing its approved workflow in the tested merge. Separate workflows
-    require separate observations, not a fabricated aggregate pass.
+    Initial adapter intentionally supports one same-repository PR workflow
+    with exactly one actual job in the entire run attempt. The artifact REST
+    response does not identify its producer job, so multi-job attempts are
+    held even when one selected job passed. Separate workflows require
+    separate observations, not a fabricated aggregate pass.
     """
     repository: str
     repository_id: int
@@ -335,9 +337,11 @@ class GitHubCIObserver:
         _need(workflow.get("id") == s.workflow_id and workflow.get("path") == s.workflow_path
               and workflow.get("state") == "active", "selected workflow identity changed")
         jobs = self._pages(attempt_path + "/jobs", "jobs")
-        chosen = [x for x in jobs if x.get("name") == s.job_name]
-        _need(len(chosen) == 1, "selected job absent or ambiguous")
-        job = chosen[0]
+        # Artifact metadata binds the run but not a producer job ID. Restrict
+        # the entire attempt to one actual job, including all paginated rows.
+        _need(len(jobs) == 1, "exactly one actual job in selected attempt required")
+        job = jobs[0]
+        _need(job.get("name") == s.job_name, "selected job absent or ambiguous")
         _need(_id(job.get("run_id")) and _id(job.get("run_attempt")) and job.get("run_id") == s.run_id and job.get("run_attempt") == s.run_attempt
               and job.get("head_sha") == s.head_sha and job.get("status") == "completed"
               and job.get("conclusion") == "success", "selected job did not pass")
