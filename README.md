@@ -19,6 +19,8 @@ The optional local controller can invalidate a prior review with `xdg host sync`
 
 ## Installation
 
+The released v0.4.7 local verifier runs on Linux or Windows through WSL. If you are testing this **unreleased Windows-native candidate**, use the [PowerShell first-run guide](docs/windows-local-verification.md); it verifies a local project without WSL or administrator rights. Native macOS has not been verified for this candidate.
+
 Use Linux or Windows through WSL, with Bash, Git and
 [uv](https://docs.astral.sh/uv/getting-started/installation/). uv manages XDG's
 Python environment and downloads Python 3.12 if needed. Installation needs

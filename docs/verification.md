@@ -86,8 +86,10 @@ Ignored dependencies and external symbolic-link targets are outside this
 boundary. Submodules and special source files are unsupported. A change made
 and restored within one check can escape the before/after comparisons.
 
-The executor uses POSIX process facilities. Linux and WSL are acceptance-verified;
-macOS has not been verified by the installed-consumer acceptance procedure.
+The released v0.4.7 local executor uses POSIX process facilities on Linux or WSL.
+The [native Windows candidate](windows-local-verification.md) uses a Windows Job for cleanup without elevation.
+This is not a general Windows release or a port of the host controller.
+The installed-consumer acceptance procedure has not been run on native macOS.
 Commands run with the invoking user's OS permissions. This is local observation,
 not an immutable sandbox, an attestation of isolated execution or semantic
 acceptance.

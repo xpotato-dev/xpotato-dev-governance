@@ -16,7 +16,7 @@ from devgov.project import initialize_project
 from devgov.verification import run_verification
 
 
-@unittest.skipUnless(os.name == "posix", "the verification executor uses POSIX groups")
+@unittest.skipUnless(os.name in ("nt", "posix"), "supported local verification backend")
 class HandoffTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -29,6 +29,7 @@ class HandoffTests(unittest.TestCase):
 
         self.git = git
         git("init", "-q")
+        git("config", "core.autocrlf", "false")
         git("config", "user.name", "Receipt test")
         git("config", "user.email", "fixture@example.invalid")
         git("config", "commit.gpgsign", "false")
@@ -91,10 +92,19 @@ class HandoffTests(unittest.TestCase):
         log.write_bytes(b"x" * len(data))
         with self.assertRaisesRegex(ValueError, "log"):
             self.check()
+
+    def test_symlink_cannot_replace_log(self):
+        log = self.path.parent / "001.stdout.log"
+        data = log.read_bytes()
         log.unlink()
         alternate = self.path.parent / "elsewhere"
         alternate.write_bytes(data)
-        log.symlink_to(alternate)
+        try:
+            log.symlink_to(alternate)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest("file symlinks not permitted for this user")
+            raise
         with self.assertRaises(ValueError):
             self.check()
 
@@ -104,7 +114,12 @@ class HandoffTests(unittest.TestCase):
         relative = os.path.relpath(path, self.root)
         self.assertEqual(check_report(self.registry, "local", relative, self.merge)["status"], "pass")
         alias = path.parent.parent / "run-alias"
-        alias.symlink_to(path.parent, target_is_directory=True)
+        if os.name == "nt":
+            subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"),
+                            "/D", "/C", "mklink", "/J", str(alias), str(path.parent)],
+                           check=True, capture_output=True)
+        else:
+            alias.symlink_to(path.parent, target_is_directory=True)
         with self.assertRaises(ValueError):
             check_report(self.registry, "local", alias / path.name, self.merge)
 
@@ -135,6 +150,24 @@ class HandoffTests(unittest.TestCase):
         self.assertFalse(report["source_before"]["dirty"])
         with self.assertRaisesRegex(ValueError, "committed tree"):
             check_report(self.registry, "local", report["report_path"], self.merge)
+
+    @unittest.skipUnless(os.name == "nt", "Windows checkout handoff")
+    def test_fresh_native_clone_respects_project_bytes_without_changing_global_git(self):
+        # .gitignore and JSON emitted by init are LF in the origin.
+        # Test the actual CLI with a clone-time setting, not a global rewrite.
+        for mode, expected in (("true", 2), ("false", 0)):
+            with self.subTest(mode=mode):
+                target = self.root.parent / ("clone-" + mode)
+                subprocess.run(["git", "clone", "--no-local", "--config", "core.autocrlf=" + mode,
+                                str(self.root), str(target)], check=True, capture_output=True)
+                cli = [sys.executable, "-m", "devgov", "--root", str(target), "verify", "--stage", "local"]
+                report = json.loads(subprocess.check_output(cli))
+                self.assertEqual(report["status"], "pass")
+                readback = subprocess.run([*cli, "--revision", self.merge,
+                                           "--check-report", report["report_path"]], capture_output=True)
+                self.assertEqual(readback.returncode, expected, readback.stderr)
+                if expected:
+                    self.assertIn(b"checkout and committed tree differ", readback.stderr)
 
     def test_changed_worktree_or_same_tree_at_another_revision_cannot_reuse_results(self):
         (self.root / "app.txt").write_text("changed")

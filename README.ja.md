@@ -19,6 +19,8 @@
 
 ## インストール
 
+公開版 v0.4.7 のローカル検査は、Linux または Windows 上の WSL で行います。この開発版を試す場合は、[Windows ネイティブ版の導入手順](docs/ja/windows-local-verification.md)から始めてください。PowerShell で管理者権限や WSL を使わずに検査できます。macOS の実機検証はまだ行っていません。
+
 LinuxまたはWindows上のWSLで、Bash、Git、
 [uv](https://docs.astral.sh/uv/getting-started/installation/)を使用します。
 uvがXDGのPython環境を管理し、必要に応じてPython 3.12も取得します。導入にはインターネット接続が必要です。

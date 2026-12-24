@@ -72,12 +72,16 @@ def initialize_project(root, project_id, goal, criterion, argv):
         Registry(temporary)
         require(not (root / "governance").exists(), "concurrent initialization detected")
         governance.rename(root / "governance")
-        ignored = ignore_path.read_text(encoding="utf-8") if ignore_path.exists() else ""
-        additions = [value for value in (".evidence/", "__pycache__/", "*.py[cod]")
-                     if value not in ignored.splitlines()]
+        original = ignore_path.read_bytes() if ignore_path.exists() else b""
+        lines = original.decode("utf-8").splitlines()
+        additions = [v for v in (".evidence/", "__pycache__/", "*.py[cod]") if v not in lines]
         if additions:
-            ignore_path.write_text(ignored + ("\n" if ignored and not ignored.endswith("\n") else "")
-                                   + "\n".join(additions) + "\n", encoding="utf-8")
+            # New files are LF on every host. Preserve the existing user's bytes
+            # (including mixed line endings); only append the missing entries.
+            eol = b"\r\n" if b"\r\n" in original else b"\n"
+            separator = eol if original and not original.endswith((b"\n", b"\r")) else b""
+            with ignore_path.open("ab") as stream:
+                stream.write(separator + eol.join(v.encode("ascii") for v in additions) + eol)
     finally:
         shutil.rmtree(temporary)
     return {"status": "initialized", "project_id": project_id, "root": str(root),
