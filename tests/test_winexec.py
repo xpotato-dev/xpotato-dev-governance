@@ -45,6 +45,60 @@ class WindowsExecutor(unittest.TestCase):
         for name in ("nonexistent_xdg_test_executable", "test_fixture.cmd"):
             self.assertEqual(self.check([name])["reason"], "start_failed")
 
+    def test_short_timeout_is_nonpass(self):
+        r = self.check([sys.executable, "-c", "import time;time.sleep(2)"], timeout=0.05)
+        self.assertEqual((r["status"], r["reason"]), ("timeout", "timeout"))
+
+    def test_expired_before_observed_clean_exit_is_not_success(self):
+        from unittest.mock import patch
+        from devgov import winexec
+        spawn = winexec._spawn
+
+        def delayed_spawn(argv, cwd, env, job, handles):
+            process = spawn(argv, cwd, env, job, handles)
+            try:
+                # Real native child and Job have completed. Simulate a descheduled
+                # supervisor observing the clean result only after its deadline.
+                self.assertEqual(winexec.wait(process, 5000), 0)
+                until = time.monotonic() + 5
+                while winexec._active(job) and time.monotonic() < until:
+                    time.sleep(0.005)
+                self.assertEqual(winexec._active(job), 0)
+                time.sleep(0.12)
+                return process
+            except BaseException:
+                winexec.close(process)
+                raise
+
+        with patch.object(winexec, "_spawn", delayed_spawn):
+            r = self.check([sys.executable, "-c", "pass"], timeout=0.05)
+        self.assertEqual((r["status"], r["reason"], r["exit_code"]),
+                         ("timeout", "timeout", 0))
+
+    def test_deadline_crossed_during_final_job_accounting_is_not_success(self):
+        from unittest.mock import patch
+        from devgov import winexec
+        active = winexec._active
+        budget = 2.0
+        before = time.monotonic()
+        delayed = []
+
+        def delayed_active(job):
+            result = active(job)
+            if result == 0 and not delayed:
+                # Check that this is the pre-deadline accounting observation,
+                # not a final cleanup query after an already detected timeout.
+                self.assertLess(time.monotonic() - before, budget)
+                delayed.append(True)
+                time.sleep(budget + 0.05)
+            return result
+
+        with patch.object(winexec, "_active", delayed_active):
+            r = self.check([sys.executable, "-c", "pass"], timeout=budget)
+        self.assertTrue(delayed)
+        self.assertEqual((r["status"], r["reason"], r["exit_code"]),
+                         ("timeout", "timeout", 0))
+
     def test_output_boundaries(self):
         for a, b, status in ((L, L, "pass"), (L + 1, 0, "error"), (0, L + 1, "error")):
             c = ("import sys,threading; f=lambda s,n:(s.buffer.write(b'x'*n),s.flush());"

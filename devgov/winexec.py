@@ -201,17 +201,25 @@ def execute(argv, root, stdout_path, stderr_path, timeout_s, *, env, log_limit):
                 if reason is None:
                     if max(observed.values()) > log_limit:
                         reason = "output_limit"
-                    elif not readers and state == 0:
-                        if not _active(job):
-                            break
-                        # Windows job accounting can lag a signaled root (notably
-                        # the Python venv launcher) by a scheduler tick.
-                        if tree_drain is None:
-                            tree_drain = now + 0.08
-                        if now >= min(tree_drain, deadline):
-                            reason = 'lingering_processes'
                     elif now >= deadline:
                         reason = "timeout"
+                    elif not readers and state == 0:
+                        active = _active(job)
+                        # The final Job observation can itself cross the deadline.
+                        # A clean exit is not evidence of timely completion unless
+                        # the entire bounded tree was observed before the deadline.
+                        now = time.monotonic()
+                        if now >= deadline:
+                            reason = "timeout"
+                        elif not active:
+                            break
+                        else:
+                            # Windows job accounting can lag a signaled root
+                            # (notably the Python venv launcher) by a scheduler tick.
+                            if tree_drain is None:
+                                tree_drain = now + 0.08
+                            if now >= tree_drain:
+                                reason = "lingering_processes"
                     if reason:
                         ok(terminate_job(job, 1))
                         cleanup_deadline = now + 2
